@@ -192,7 +192,7 @@ class SubscriptionManager:
 # =========================================================================
 def get_real_image_path(storage_key):
     if not storage_key: return None
-    s = str(storage_key).strip().replace("https://notecast-web.onrender.com/", "").replace("http://localhost:8000/", "")
+    s = str(storage_key).strip().replace("https://notecast-web-705x.onrender.com/", "").replace("http://localhost:8000/", "")
     if s.startswith("api/"): s = s[4:]
     if s.startswith("/api/"): s = s[5:]
 

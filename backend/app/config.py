@@ -40,7 +40,7 @@ class Settings(BaseSettings):
 
     # Default fallback origin string — actual production overrides 
     # should happen via Environment Variables in Render.
-    CORS_ORIGINS: str = "https://notecast-web.onrender.com"
+    CORS_ORIGINS: str = "https://notecast-web-705x.onrender.com"
 
     # ---------------------------------------------------------------
     # Rate limiting
@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     MPESA_PASSKEY: str = ""
     MPESA_BUSINESS_SHORTCODE: str = ""
     MPESA_TILL_NUMBER: str = ""
-    MPESA_CALLBACK_URL: str = "https://notecast-web.onrender.com/api/payments/callback"
+    MPESA_CALLBACK_URL: str = "https://notecast-web-705x.onrender.com/api/payments/callback"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

@@ -45,7 +45,7 @@ def send_brevo_email(to_email: str, link_or_message: str, email_type: str, subje
             detail="BREVO_API_KEY is missing in backend environment variables."
         )
 
-    frontend_url = getattr(settings, "FRONTEND_URL", "https://notecast-web.onrender.com").rstrip("/")
+    frontend_url = getattr(settings, "FRONTEND_URL", "https://notecast-web-705x.onrender.com").rstrip("/")
     link = link_or_message
 
     if email_type == "signup" or email_type == "recovery":

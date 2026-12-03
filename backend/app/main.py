@@ -65,8 +65,8 @@ app.add_middleware(
     allow_origins=[
         "https://notecast.co.ke",
         "https://www.notecast.co.ke",
-        "https://notecast-53sj.onrender.com",
-        "https://notecast-web.onrender.com",
+        "https://notecast-gmcc.onrender.com",
+        "https://notecast-web-705x.onrender.com",
     ] + settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
