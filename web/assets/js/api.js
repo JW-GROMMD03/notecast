@@ -14,6 +14,12 @@ function csrfHeaders() {
   return token ? { "X-CSRF-Token": token } : {};
 }
 
+function normalizeApiPath(path) {
+  if (!path.startsWith("/")) return `/${path}`;
+  if (path === "/api" || path.startsWith("/api/")) return path;
+  return `${API_BASE}${path}`;
+}
+
 export function cacheUser(user) {
   if (!user) return;
   sessionStorage.setItem(
@@ -52,7 +58,7 @@ export async function apiFetch(path, options = {}) {
     headers["Content-Type"] = "application/json";
   }
 
-  const resp = await fetch(`${API_BASE}${path}`, {
+  const resp = await fetch(normalizeApiPath(path), {
     ...fetchOpts,
     credentials: "include",
     headers,

@@ -55,19 +55,26 @@ app = FastAPI(
     version="2.1.0",
 )
 
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
-    return JSONResponse(status_code=500, content={"detail": "Something went wrong on our end. Please try again."})
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Something went wrong on our end. Please try again."},
+    )
+
+
+allowed_origins = [
+    "https://notecast.co.ke",
+    "https://www.notecast.co.ke",
+    "https://notecast-gmcc.onrender.com",
+    "https://notecast-web-705x.onrender.com",
+] + settings.cors_origin_list
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://notecast.co.ke",
-        "https://www.notecast.co.ke",
-        "https://notecast-gmcc.onrender.com",
-        "https://notecast-web-705x.onrender.com",
-    ] + settings.cors_origin_list,
+    allow_origins=list(dict.fromkeys(allowed_origins)),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -93,64 +100,89 @@ def _serve_html(relative_path: str) -> FileResponse:
 def serve_index():
     return _serve_html("index.html")
 
+
 @app.get("/dashboard")
 def serve_dashboard():
     return _serve_html("dashboard/index.html")
+
 
 @app.get("/login")
 def serve_login():
     return _serve_html("login/index.html")
 
+
 @app.get("/signup")
 def serve_signup():
     return _serve_html("signup/index.html")
+
 
 @app.get("/payments")
 def serve_payments():
     return _serve_html("payments/index.html")
 
+
 @app.get("/video")
 def serve_video():
     return _serve_html("video/index.html")
+
 
 @app.get("/simulator")
 def serve_simulator():
     return _serve_html("simulator/index.html")
 
+
 @app.get("/reader")
 def serve_reader():
     return _serve_html("reader/index.html")
 
+
 @app.get("/contact")
 def serve_contact():
     return _serve_html("contact/index.html")
+
 
 @app.get("/terms")
 def serve_terms():
     return _serve_html("terms/index.html")
 
 
-# --- ACTIVE ROUTERS REGISTRATION ---
-app.include_router(auth_router)
-app.include_router(videos_router)
-app.include_router(notes_router)
-app.include_router(ws_router)
-app.include_router(payments_router)
-app.include_router(diagrams_router)
-app.include_router(documents_router)
-app.include_router(flashcards_router)
-app.include_router(graph_router)
-app.include_router(socratic_router)
-app.include_router(admin_router)          # /admin/...      
-app.include_router(admin_direct_router)   # /api/admin/...  
+def _include_with_api_alias(router, *, include_root: bool = True, include_api: bool = True):
+    """Mount a router at root and/or under /api if its routes don't already start with /api."""
+    router_prefix = getattr(router, "prefix", "") or ""
+    already_api = router_prefix == "/api" or router_prefix.startswith("/api/")
 
-# Referrals & Books 
-app.include_router(referrals_router)
+    if already_api:
+        app.include_router(router)
+        return
+
+    if include_root:
+        app.include_router(router)
+    if include_api:
+        app.include_router(router, prefix="/api")
+
+
+# --- ACTIVE ROUTERS REGISTRATION ---
+_include_with_api_alias(auth_router)
+_include_with_api_alias(videos_router)
+_include_with_api_alias(notes_router)
+app.include_router(ws_router)
+_include_with_api_alias(payments_router)
+_include_with_api_alias(diagrams_router)
+_include_with_api_alias(documents_router)
+_include_with_api_alias(flashcards_router)
+_include_with_api_alias(graph_router)
+_include_with_api_alias(socratic_router)
+
+app.include_router(admin_router)          # /admin/...
+app.include_router(admin_direct_router)   # /api/admin/...
+
+# Referrals & Books
+_include_with_api_alias(referrals_router)
 if HAS_REF_ADMIN:
     app.include_router(referrals_admin_fallback_router)
 
-app.include_router(books_router)
-app.include_router(books_router, prefix="/api")
+_include_with_api_alias(books_router)
+
 
 @app.get("/health")
 def health():
