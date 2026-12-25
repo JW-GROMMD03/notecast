@@ -146,6 +146,16 @@ def serve_terms():
     return _serve_html("terms/index.html")
 
 
+@app.get("/manifest.json")
+def serve_manifest():
+    return _serve_html("manifest.json")
+
+
+@app.get("/sw.js")
+def serve_sw():
+    return _serve_html("sw.js")
+
+
 def _include_with_api_alias(router, *, include_root: bool = True, include_api: bool = True):
     """Mount a router at root and/or under /api if its routes don't already start with /api."""
     router_prefix = getattr(router, "prefix", "") or ""

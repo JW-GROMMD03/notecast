@@ -187,7 +187,6 @@ def _watermark_pdf_bytes(raw_pdf_bytes: bytes, watermark_text: str) -> bytes:
 
 
 @router.post("/admin/upload/")
-@router.post("/api/books/admin/upload/")
 def admin_upload_book(
     title: str = Form(...),
     field: str = Form("Technology"),
@@ -276,7 +275,6 @@ def admin_upload_book(
 
 
 @router.put("/admin/{book_id}")
-@router.put("/api/books/admin/{book_id}")
 def admin_update_book(
     book_id: str,
     payload: BookUpdatePayload,
@@ -309,7 +307,6 @@ def admin_update_book(
 
 
 @router.delete("/admin/{book_id}")
-@router.delete("/api/books/admin/{book_id}")
 def admin_delete_book(
     book_id: str,
     db: Session = Depends(get_db),
@@ -333,7 +330,6 @@ def admin_delete_book(
 
 
 @router.get("/admin/inventory")
-@router.get("/api/books/admin/inventory")
 def admin_book_inventory(
     db: Session = Depends(get_db),
     admin: models.User = Depends(auth.get_current_admin),
@@ -363,7 +359,6 @@ def admin_book_inventory(
 
 
 @router.patch("/admin/{book_id}/toggle-status")
-@router.patch("/api/books/admin/{book_id}/toggle-status")
 def admin_toggle_book_status(
     book_id: str,
     db: Session = Depends(get_db),
