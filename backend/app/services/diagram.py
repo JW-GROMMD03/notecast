@@ -1,149 +1,252 @@
-import json
-from reportlab.platypus import Flowable
+import logging
+import re
+import asyncio
+from typing import List
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session as DbSession
+from pydantic import BaseModel, Field
+from .. import models, schemas, auth
+from ..database import get_db
+from ..services import providers
+from ..services.entitlements import enforce_and_consume_quota, resolve_active_tier
 
-# EXTREMELY STRICT PROMPT INSTRUCTIONS FOR THE AI
-DIAGRAM_INSTRUCTIONS = (
-    "CRITICAL DIAGRAM INSTRUCTION: When creating architectural diagrams, pipelines, or flowcharts, "
-    "you MUST output a strictly formatted JSON object wrapped exactly in a ```diagram code block. "
-    "DO NOT output raw JSON. DO NOT use Mermaid for architectural diagrams. DO NOT invent your own keys. "
-    "Use this EXACT format:\n"
-    "```diagram\n"
-    "{\n"
-    "  \"title\": \"Your Diagram Title\",\n"
-    "  \"direction\": \"TB\",\n"
-    "  \"nodes\": [\n"
-    "    {\"id\": \"1\", \"label\": \"Step 1\"},\n"
-    "    {\"id\": \"2\", \"label\": \"Step 2\"}\n"
-    "  ],\n"
-    "  \"edges\": [\n"
-    "    {\"from\": \"1\", \"to\": \"2\", \"label\": \"Action\"}\n"
-    "  ]\n"
-    "}\n"
-    "```\n"
-)
+router = APIRouter(prefix="/diagrams", tags=["diagrams"])
+logger = logging.getLogger("notecast_diagrams")
 
-class NativeVectorDiagram(Flowable):
-    """ReportLab Flowable that draws native vector diagrams on PDF directly."""
-    def __init__(self, layout_data, max_width, max_height):
-        Flowable.__init__(self)
-        self.layout_data = layout_data
-        self.width = max_width
-        
-        self.nodes = self.layout_data.get("nodes", [])
-        self.box_w = 160
-        self.box_h = 40
-        self.spacing = 30
-        
-        self.height = len(self.nodes) * (self.box_h + self.spacing)
-        if self.height > max_height:
-            self.height = max_height
 
-    def draw(self):
-        if not self.nodes:
-            self.canv.drawString(0, 0, "Empty Diagram")
-            return
-            
-        center_x = self.width / 2.0
-        current_y = self.height - self.box_h - 10
-        
-        title = self.layout_data.get("title", "")
-        if title:
-            self.canv.setFillColorRGB(0.2, 0.2, 0.2)
-            self.canv.drawCentredString(center_x, self.height, title)
-        
-        for i, node in enumerate(self.nodes):
-            # Box
-            self.canv.setFillColorRGB(0.14, 0.39, 0.92) # Slate blue
-            self.canv.roundRect(center_x - (self.box_w/2), current_y, self.box_w, self.box_h, 6, fill=1, stroke=0)
-            
-            # Text
-            self.canv.setFillColorRGB(1, 1, 1)
-            label = node.get("label", node.get("id", "Node"))
-            self.canv.drawCentredString(center_x, current_y + 16, label)
-            
-            # Draw Line connecting to next node
-            if i < len(self.nodes) - 1:
-                self.canv.setStrokeColorRGB(0.6, 0.6, 0.6)
-                self.canv.setLineWidth(2)
-                
-                start_y = current_y
-                end_y = current_y - self.spacing
-                
-                self.canv.line(center_x, start_y, center_x, end_y)
-                # Quick Arrow head
-                self.canv.line(center_x, end_y, center_x - 4, end_y + 6)
-                self.canv.line(center_x, end_y, center_x + 4, end_y + 6)
-            
-            current_y -= (self.box_h + self.spacing)
+class GenerateSimIn(BaseModel):
+    topic: str = Field(..., description="The subject to generate a visual simulation for")
 
-def pdf_flowable(layout_data, max_width=470.0, max_height=600.0):
-    return NativeVectorDiagram(layout_data, max_width, max_height)
 
-def pptx_fit(layout_data, max_w_in, max_h_in, cap_in=0.0):
-    nodes = layout_data.get("nodes", [])
-    box_height = 0.6
-    spacing = 0.4
-    needed_height = len(nodes) * (box_height + spacing) + cap_in
-    return 1.0, max_w_in, needed_height
+@router.post("/generate-sim/")
+async def generate_simulation_schema(
+    body: GenerateSimIn,
+    user: models.User = Depends(auth.get_current_user),
+    db: DbSession = Depends(get_db),
+):
+    """
+    Enforces simulation entitlement before generating a minimalist, geometric simulation,
+    with an extended 90-second timeout to accommodate slow model fallback chains.
+    """
+    tier = resolve_active_tier(db, user.id, getattr(user, "plan", None))
+    enforce_and_consume_quota(
+        db,
+        user_id=user.id,
+        action="LAUNCH_STATIC_SIM",
+        tier=tier,
+        units=1,
+        resource_id=body.topic[:120],
+    )
 
-def add_diagram_to_slide(slide, layout_data, left_in, top_in, max_w_in, max_h_in):
-    """Draws fully editable native shape flowcharts directly onto the PPTX slide."""
-    from pptx.util import Inches, Pt
-    from pptx.dml.color import RGBColor
-    from pptx.enum.shapes import MSO_SHAPE
-    
-    nodes = layout_data.get("nodes", [])
-    if not nodes:
-        return 0.5
-        
-    box_width = 2.5
-    box_height = 0.6
-    spacing = 0.4
-    
-    center_x = left_in + (max_w_in / 2.0)
-    current_y = top_in
-    
-    title = layout_data.get("title", "")
-    if title:
-        tb = slide.shapes.add_textbox(Inches(left_in), Inches(current_y), Inches(max_w_in), Inches(0.4))
-        p = tb.text_frame.paragraphs[0]
-        p.text = title
-        p.font.bold = True
-        p.font.color.rgb = RGBColor(71, 85, 105)
-        current_y += 0.5
-    
-    for i, node in enumerate(nodes):
-        shape = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE, 
-            Inches(center_x - (box_width/2)), 
-            Inches(current_y), 
-            Inches(box_width), 
-            Inches(box_height)
+    safe_topic = body.topic.title().replace('"', "").replace("'", "")
+
+    fallback_payload = {
+        "title": f"{safe_topic} — Minimal Visualizer",
+        "description": f"Geometric state representation for {safe_topic}.",
+        "detailed_lecture": (
+            f"<strong>System Mechanics: {safe_topic}</strong><br><br>"
+            "This system operates through simple sequential state changes. "
+            "Trigger the execution step below to observe flow logic."
+        ),
+        "html_code": f"""<!DOCTYPE html>
+<html lang='en'>
+<head>
+<meta charset='utf-8'>
+<style>
+  body {{ margin: 0; background: #030712; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }}
+  .sim-container {{ border: 2px solid #1e293b; border-radius: 8px; padding: 40px; display: flex; gap: 20px; align-items: center; background: #0f172a; }}
+  .circle {{ width: 60px; height: 60px; background: #3b82f6; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; transition: transform 0.3s, background 0.3s; }}
+  .rectangle {{ width: 100px; height: 60px; background: #10b981; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-weight: bold; transition: opacity 0.3s; }}
+  .line {{ width: 50px; height: 4px; background: #475569; }}
+  button {{ margin-top: 30px; background: #3b82f6; color: white; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; }}
+</style>
+</head>
+<body>
+  <div class='sim-container'>
+    <div class='circle' id='nodeA'>A</div>
+    <div class='line'></div>
+    <div class='rectangle' id='nodeB'>State</div>
+  </div>
+  <button onclick='triggerStep()'>Advance Step</button>
+  <script>
+    let active = false;
+    function triggerStep() {{
+      active = !active;
+      document.getElementById('nodeA').style.transform = active ? 'scale(1.2)' : 'scale(1)';
+      document.getElementById('nodeB').style.background = active ? '#eab308' : '#10b981';
+      window.parent.postMessage({{ type: 'UPDATE_METRIC', title: 'State', value: active ? 'Running' : 'Idle' }}, '*');
+    }}
+  </script>
+</body>
+</html>""",
+    }
+
+    system_prompt = (
+        "You are a minimalist computer science educator. Create a highly concise, interactive HTML/JS simulation for the requested topic.\n\n"
+        "CRITICAL INSTRUCTIONS TO MINIMIZE TOKENS:\n"
+        "1. Write the absolute minimum CSS and JS required.\n"
+        "2. Do NOT use external libraries, complex SVGs, or Tailwind.\n"
+        "3. You MUST use basic HTML/CSS geometric shapes (rectangles, circles, and lines) to represent all objects and data structures. Use simple divs with border-radius.\n"
+        "4. Output MUST be incredibly short and direct.\n\n"
+        "Structure your response exactly like this using markdown:\n\n"
+        "### TITLE\n"
+        "Topic Name\n\n"
+        "### DESCRIPTION\n"
+        "1-sentence summary.\n\n"
+        "### LECTURE\n"
+        "Brief explanation.\n\n"
+        "### HTML\n"
+        "```html\n"
+        "<!DOCTYPE html>\n"
+        "<html>\n"
+        "<head>\n"
+        "  <style>\n"
+        "    body { background: #111; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }\n"
+        "    .circle { width: 50px; height: 50px; background: #3b82f6; border-radius: 50%; display: flex; align-items: center; justify-content: center; }\n"
+        "    .rectangle { width: 100px; height: 50px; background: #10b981; display: flex; align-items: center; justify-content: center; }\n"
+        "    button { margin-top: 20px; padding: 10px; cursor: pointer; }\n"
+        "  </style>\n"
+        "</head>\n"
+        "<body>\n"
+        "  <!-- Minimal shapes and buttons go here -->\n"
+        "  <script>\n"
+        "    // Extremely minimal JS logic\n"
+        "  </script>\n"
+        "</body>\n"
+        "</html>\n"
+        "```"
+    )
+
+    try:
+        logger.info(f"Initiating token-optimized minimal simulation for: {body.topic}")
+        fallback_order = "gemini,openrouter,deepseek,groq"
+        user_prompt = f"Generate a minimal geometric HTML/JS simulation for: {body.topic}"
+
+        loop = asyncio.get_running_loop()
+        result = await asyncio.wait_for(
+            loop.run_in_executor(
+                None,
+                lambda: providers.call_with_fallback(
+                    fallback_order, "chat_text", system_prompt, user_prompt, max_tokens=2000
+                ),
+            ),
+            timeout=90.0,
         )
-        shape.fill.solid()
-        shape.fill.fore_color.rgb = RGBColor(37, 99, 235) 
-        shape.line.fill.background()
-        
-        tf = shape.text_frame
-        p = tf.paragraphs[0]
-        p.text = node.get("label", node.get("id", ""))
-        p.font.color.rgb = RGBColor(255, 255, 255)
-        p.font.size = Pt(14)
-        p.font.bold = True
-        
-        # Draw Down Arrow between shapes
-        if i < len(nodes) - 1:
-            arrow = slide.shapes.add_shape(
-                MSO_SHAPE.DOWN_ARROW,
-                Inches(center_x - 0.1),
-                Inches(current_y + box_height + 0.05),
-                Inches(0.2),
-                Inches(spacing - 0.1)
-            )
-            arrow.fill.solid()
-            arrow.fill.fore_color.rgb = RGBColor(148, 163, 184)
-            arrow.line.fill.background()
-        
-        current_y += box_height + spacing
-        
-    return (current_y - top_in)
+
+        raw_text = result.get("text", "")
+        if not raw_text.strip():
+            return JSONResponse(content=fallback_payload)
+
+        title_match = re.search(r"###\s*(?:TITLE)\s*\n(.*?)(?=\n###|\Z)", raw_text, re.DOTALL | re.IGNORECASE)
+        desc_match = re.search(r"###\s*(?:DESCRIPTION)\s*\n(.*?)(?=\n###|\Z)", raw_text, re.DOTALL | re.IGNORECASE)
+        lecture_match = re.search(r"###\s*(?:LECTURE)\s*\n(.*?)(?=\n###|\Z)", raw_text, re.DOTALL | re.IGNORECASE)
+
+        html_match = re.search(r"```(?:html)?\s*(.*?)\s*```", raw_text, re.DOTALL | re.IGNORECASE)
+        mermaid_match = re.search(r"```(?:mermaid|diagram)?\s*(.*?)\s*```", raw_text, re.DOTALL | re.IGNORECASE)
+
+        extracted_title = title_match.group(1).strip() if title_match else f"{safe_topic} Simulation"
+        extracted_desc = desc_match.group(1).strip() if desc_match else f"Minimal interactive model for {safe_topic}."
+        extracted_lecture = lecture_match.group(1).strip() if lecture_match else fallback_payload["detailed_lecture"]
+
+        if html_match:
+            extracted_html = html_match.group(1).strip()
+        elif mermaid_match:
+            mermaid_code = mermaid_match.group(1).strip()
+            extracted_html = f"""<!DOCTYPE html>
+<html>
+<head>
+  <script src='https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js'></script>
+  <script>mermaid.initialize({{ startOnLoad: true, theme: 'dark' }});</script>
+  <style>
+    body {{ margin: 0; background: #030712; color: #fff; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }}
+    .mermaid {{ background: #0f172a; padding: 25px; border-radius: 12px; border: 1px solid #1e293b; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }}
+  </style>
+</head>
+<body>
+  <div class='mermaid'>
+    {mermaid_code}
+  </div>
+  <script>
+    window.parent.postMessage({{ type: 'UPDATE_METRIC', title: 'Diagram State', value: 'Rendered' }}, '*');
+  </script>
+</body>
+</html>"""
+        else:
+            extracted_html = fallback_payload["html_code"]
+
+        return JSONResponse(
+            content={
+                "topic": body.topic,
+                "title": extracted_title.replace('"', ""),
+                "description": extracted_desc.replace('"', ""),
+                "detailed_lecture": extracted_lecture,
+                "html_code": extracted_html,
+            }
+        )
+
+    except asyncio.TimeoutError:
+        logger.warning("Simulation generation timed out (>90s). Serving instant fallback.")
+        return JSONResponse(content=fallback_payload)
+    except Exception as e:
+        logger.warning(f"Simulation generation caught exception ({e}). Serving robust canvas.")
+        return JSONResponse(content=fallback_payload)
+
+
+@router.post("/", response_model=schemas.InteractiveDiagramOut, status_code=status.HTTP_201_CREATED)
+def create_diagram(
+    body: schemas.InteractiveDiagramCreateIn,
+    db: DbSession = Depends(get_db),
+    user: models.User = Depends(auth.get_current_user),
+):
+    new_diag = models.InteractiveDiagram(
+        user_id=user.id,
+        title=body.title,
+        sim_type=body.sim_type,
+        canvas_state={"nodes": [], "edges": []},
+    )
+    db.add(new_diag)
+    db.commit()
+    db.refresh(new_diag)
+    return new_diag
+
+
+@router.get("/", response_model=List[schemas.InteractiveDiagramOut])
+def list_diagrams(db: DbSession = Depends(get_db), user: models.User = Depends(auth.get_current_user)):
+    return db.query(models.InteractiveDiagram).filter(models.InteractiveDiagram.user_id == user.id).all()
+
+
+@router.get("/{diagram_id}/", response_model=schemas.InteractiveDiagramOut)
+def get_diagram(
+    diagram_id: str,
+    db: DbSession = Depends(get_db),
+    user: models.User = Depends(auth.get_current_user),
+):
+    diag = (
+        db.query(models.InteractiveDiagram)
+        .filter(models.InteractiveDiagram.id == diagram_id, models.InteractiveDiagram.user_id == user.id)
+        .first()
+    )
+    if not diag:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    return diag
+
+
+@router.put("/{diagram_id}/", response_model=schemas.InteractiveDiagramOut)
+def update_diagram_state(
+    diagram_id: str,
+    body: schemas.InteractiveDiagramUpdateIn,
+    db: DbSession = Depends(get_db),
+    user: models.User = Depends(auth.get_current_user),
+):
+    diag = (
+        db.query(models.InteractiveDiagram)
+        .filter(models.InteractiveDiagram.id == diagram_id, models.InteractiveDiagram.user_id == user.id)
+        .first()
+    )
+    if not diag:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    diag.canvas_state = body.canvas_state
+    db.commit()
+    db.refresh(diag)
+    return diag

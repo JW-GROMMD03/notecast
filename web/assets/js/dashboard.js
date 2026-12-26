@@ -9,44 +9,44 @@ let activeStoreCategory = "ALL";
 // --- CASCADING STORE CONFIGURATION ---
 const BOOK_CATEGORIES = {
   "Technology & Computing": [
-      "Computer Science", "Software Engineering", "Data Engineering", "Cybersecurity", 
-      "Information Technology", "Artificial Intelligence", "Network Engineering", 
+      "Computer Science", "Software Engineering", "Data Engineering", "Cybersecurity",
+      "Information Technology", "Artificial Intelligence", "Network Engineering",
       "Web Development", "Cloud Computing", "Machine Learning", "Information Systems"
   ],
   "Medicine & Health": [
-      "Nursing", "Medicine and Surgery", "Clinical Medicine", "Pharmacy", 
-      "Dentistry", "Public Health", "Biomedical Science", "Radiography", 
+      "Nursing", "Medicine and Surgery", "Clinical Medicine", "Pharmacy",
+      "Dentistry", "Public Health", "Biomedical Science", "Radiography",
       "Physiotherapy", "Medical Laboratory Science", "Nutrition and Dietetics"
   ],
   "Education & Teaching": [
-      "Mathematics Education", "English and Literature", "Kiswahili", "French", 
-      "Computer Studies", "General Science", "Physics Education", "Chemistry Education", 
+      "Mathematics Education", "English and Literature", "Kiswahili", "French",
+      "Computer Studies", "General Science", "Physics Education", "Chemistry Education",
       "Biology Education", "Early Childhood Education", "Special Needs Education", "Physical Education"
   ],
   "Business & Commerce": [
-      "Accounting", "Finance", "Business Administration", "Marketing", 
-      "Human Resource Management", "E-commerce", "Economics", 
+      "Accounting", "Finance", "Business Administration", "Marketing",
+      "Human Resource Management", "E-commerce", "Economics",
       "Supply Chain Management", "Entrepreneurship", "Actuarial Science", "Banking"
   ],
   "Engineering": [
-      "Civil Engineering", "Mechanical Engineering", "Electrical Engineering", 
-      "Chemical Engineering", "Aerospace Engineering", "Mechatronics", 
+      "Civil Engineering", "Mechanical Engineering", "Electrical Engineering",
+      "Chemical Engineering", "Aerospace Engineering", "Mechatronics",
       "Biomedical Engineering", "Automotive Engineering", "Agricultural Engineering"
   ],
   "Law & Legal Studies": [
-      "Commercial Law", "Criminal Law", "International Law", 
+      "Commercial Law", "Criminal Law", "International Law",
       "Constitutional Law", "Human Rights Law", "Intellectual Property Law", "Family Law"
   ],
   "Arts & Humanities": [
-      "History", "Geography", "Sociology", "Psychology", "Philosophy", 
+      "History", "Geography", "Sociology", "Psychology", "Philosophy",
       "Political Science", "Theology", "Anthropology", "Communication Studies", "Journalism"
   ],
   "Architecture & Design": [
-      "Architecture", "Interior Design", "Urban Planning", 
+      "Architecture", "Interior Design", "Urban Planning",
       "Landscape Architecture", "Graphic Design", "Industrial Design", "Fashion Design"
   ],
   "Agriculture & Environmental": [
-      "Agriculture", "Environmental Science", "Forestry", 
+      "Agriculture", "Environmental Science", "Forestry",
       "Veterinary Medicine", "Agribusiness", "Horticulture", "Marine Biology"
   ],
   "Literature & Fiction": [
@@ -135,7 +135,7 @@ function initStoreFilters() {
       html += `<option value="${f}">${f}</option>`;
   });
   fieldSelect.innerHTML = html;
-  
+
   fieldSelect.addEventListener('change', () => {
     updateStoreCourses();
     applyLocalBookFilters();
@@ -149,9 +149,9 @@ function updateStoreCourses() {
   const fieldId = document.getElementById('storeFieldFilter').value;
   const courseSelect = document.getElementById('storeCourseFilter');
   if (!courseSelect) return;
-  
+
   courseSelect.innerHTML = '<option value="">-- All Courses --</option>';
-  
+
   if (fieldId && BOOK_CATEGORIES[fieldId]) {
       const courses = BOOK_CATEGORIES[fieldId].sort();
       courses.forEach(c => {
@@ -160,14 +160,64 @@ function updateStoreCourses() {
   }
 }
 
-// --- PLANS CATALOG (Updated to Weekly 100 KES) ---
+// --- PLANS CATALOG (Updated to Weekly 100 KES + Canonical Aliases) ---
 const PLANS_CATALOG = {
   "ECONOMY_NOTE": { amount: 50, name: "Economy Note Token (Pay-As-You-Go)" },
+  "QUICK_PASS": { amount: 100, name: "Quick Pass (Weekly)" },
   "STARTUP": { amount: 100, name: "Startup Plan (Weekly)" },
+  "LECTURE_PASS": { amount: 250, name: "Lecture Pass (Monthly)" },
   "BASIC": { amount: 250, name: "Basic Plan (Monthly)" },
+  "MASTER_PASS": { amount: 500, name: "Master Pass (Monthly)" },
+  "WEEKLY_SCHOLAR": { amount: 800, name: "Weekly Scholar / Standard Plan" },
   "STANDARD": { amount: 800, name: "Standard Plan (Monthly)" },
+  "MONTHLY_PRO": { amount: 2500, name: "Monthly Pro / Premium Plan" },
   "PREMIUM": { amount: 2500, name: "Premium Plan (Monthly)" }
 };
+
+// --- CANONICAL TIER NORMALIZATION ---
+const SIM_ELIGIBLE_TIERS = new Set([
+  "LECTURE",
+  "LECTURE_PASS",
+  "BASIC",
+  "MASTER",
+  "MASTER_PASS",
+  "STANDARD",
+  "WEEKLY",
+  "WEEKLY_SCHOLAR",
+  "PREMIUM",
+  "MONTHLY",
+  "MONTHLY_PRO"
+]);
+
+function normalizePlan(raw) {
+  const key = String(raw || "FREE").trim().toUpperCase();
+  const map = {
+    FREE: "FREE",
+    ECONOMY: "FREE",
+    ECONOMY_NOTE: "QUICK_PASS",
+    STARTUP: "QUICK_PASS",
+    QUICK: "QUICK_PASS",
+    QUICK_PASS: "QUICK_PASS",
+    PDF_PASS: "QUICK_PASS",
+    BASIC: "LECTURE_PASS",
+    LECTURE: "LECTURE_PASS",
+    LECTURE_PASS: "LECTURE_PASS",
+    MASTER: "MASTER_PASS",
+    MASTER_PASS: "MASTER_PASS",
+    STANDARD: "WEEKLY_SCHOLAR",
+    WEEKLY: "WEEKLY_SCHOLAR",
+    WEEKLY_SCHOLAR: "WEEKLY_SCHOLAR",
+    PREMIUM: "MONTHLY_PRO",
+    MONTHLY: "MONTHLY_PRO",
+    MONTHLY_PRO: "MONTHLY_PRO"
+  };
+  return map[key] || key;
+}
+
+function canAccessSimulators(rawPlan) {
+  const normalized = normalizePlan(rawPlan);
+  return SIM_ELIGIBLE_TIERS.has(normalized) || SIM_ELIGIBLE_TIERS.has(String(rawPlan || "").trim().toUpperCase());
+}
 
 function cleanPhoneNumber(raw) {
   let digits = raw.replace(/[^0-9]/g, "");
@@ -180,16 +230,17 @@ function cleanPhoneNumber(raw) {
 function extractErrorMessage(data) {
   if (!data) return "An unknown error occurred.";
   if (typeof data === "string") return data;
-  
+
   if (Array.isArray(data.detail)) {
     return data.detail
       .map(err => `${err.loc ? err.loc.slice(1).join(".") + ": " : ""}${err.msg}`)
       .join("\n");
   }
-  
+
   if (typeof data.detail === "string") return data.detail;
+  if (data.detail?.message && typeof data.detail.message === "string") return data.detail.message;
   if (data.message && typeof data.message === "string") return data.message;
-  
+
   try {
     return JSON.stringify(data);
   } catch (e) {
@@ -205,7 +256,7 @@ const themeText = document.getElementById("themeText");
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
   localStorage.setItem("theme", theme);
-  
+
   if (theme === "light") {
     if (themeIcon) themeIcon.textContent = "🌙";
     if (themeText) themeText.textContent = "Dark Mode";
@@ -230,23 +281,23 @@ function getTimeUntilMidnightUTC() {
   const now = new Date();
   const tomorrowUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
   const diffMs = tomorrowUTC - now;
-  
+
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
   return `${hours}h ${minutes}m`;
 }
 
 // --- DUAL-MODE SUBSCRIPTION & QUOTA EXHAUSTION ALERT MODAL ---
-function showEntitlementModal({ featureName, recommendedTier = "STANDARD", priceText = "800 KES/mo", isQuotaDepleted = false, detailMessage = null }) {
+function showEntitlementModal({ featureName, recommendedTier = "WEEKLY_SCHOLAR", priceText = "800 KES/mo", isQuotaDepleted = false, detailMessage = null }) {
   const existingModal = document.getElementById('entitlementModal');
   if (existingModal) existingModal.remove();
 
   const resetTimeStr = getTimeUntilMidnightUTC();
-  const currentPlanName = (user?.plan || 'FREE').toUpperCase();
+  const currentPlanName = normalizePlan(user?.plan || 'FREE');
 
   const headerIcon = isQuotaDepleted ? "⏳" : "🔒";
   const modalTitle = isQuotaDepleted ? "Daily Limit Reached" : "Subscription Pass Needed";
-  
+
   let mainDescription = "";
   if (isQuotaDepleted) {
     mainDescription = detailMessage || `You have reached your daily privilege limit for <strong>${featureName}</strong> on the <strong>${currentPlanName} Plan</strong> today.`;
@@ -274,10 +325,10 @@ function showEntitlementModal({ featureName, recommendedTier = "STANDARD", price
         <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 10px; padding: 12px; text-align: left; margin-bottom: 20px;">
           <div style="font-size: 0.78rem; font-weight: 700; color: #60a5fa; text-transform: uppercase; margin-bottom: 6px;">Qualifying Subscription Passes:</div>
           <ul style="margin: 0; padding-left: 18px; font-size: 0.82rem; color: #cbd5e1; line-height: 1.5;">
-            <li><strong>Startup Pass</strong> — 100 KES / week (1 Hr YouTube Notes / Day)</li>
-            <li><strong>Basic Pass</strong> — 250 KES / mo (2 Hrs Notes + Free Downloads)</li>
-            <li><strong style="color: #60a5fa;">Standard Pass</strong> — 800 KES / mo (4 Hrs Notes + 2 Sims/day)</li>
-            <li><strong style="color: #60a5fa;">Premium Pass</strong> — 2500 KES / mo (Unlimited Capture + Unlimited AI)</li>
+            <li><strong>Quick / Startup Pass</strong> — 100 KES / week (1 Hr YouTube Notes / Day)</li>
+            <li><strong>Lecture / Basic Pass</strong> — 250 KES / mo (2 Hrs Notes + Free Downloads)</li>
+            <li><strong style="color: #60a5fa;">Weekly Scholar / Standard</strong> — 800 KES / mo (4 Hrs Notes + Sims/day)</li>
+            <li><strong style="color: #60a5fa;">Monthly Pro / Premium</strong> — 2500 KES / mo (Unlimited Capture + Unlimited AI)</li>
           </ul>
         </div>
 
@@ -508,14 +559,14 @@ window.handleBookAction = async function(event, bookId, isOwned, price, title) {
     const originalText = btn.textContent;
     btn.textContent = "Opening...";
     btn.disabled = true;
-    
+
     setTimeout(() => {
         openBook(bookId);
         btn.textContent = originalText;
         btn.disabled = false;
     }, 200);
   } else {
-    window.openPaymentModal(bookId, `KES ${price}`, price, title); 
+    window.openPaymentModal(bookId, `KES ${price}`, price, title);
   }
 };
 
@@ -523,37 +574,36 @@ document.getElementById("filterBooksBtn")?.addEventListener("click", () => {
   applyLocalBookFilters();
 });
 
-
 // --- FACULTY & COURSE STATIC LIBRARY DATA ---
 const FACULTY_DATA = {
   Technology: [
-    "Artificial_Intelligence", "Bioinformatics", "Blockchain_Technology", "Building_and_Construction_Technology", 
-    "Cloud_Computing", "Computer_Animation", "Computer_Engineering", "Computer_Information_Systems_CIS", 
-    "Computer_Science", "Cybersecurity_and_Cyber_Defense", "Data_Science_and_Analytics", "Database_Management_Systems", 
-    "Digital_Forensics", "Educational_Technology", "Electrical_and_Electronics_Technology", "Game_Development", 
-    "Geographic_Information_Systems_GIS", "Health_Information_Management", "Information_Communication_Technology_ICT", 
-    "Information_Science", "Information_Technology_IT", "Instrumentation_and_Control_Systems_Technology", 
-    "Internet_of_Things_IoT", "Management_Information_Systems_MIS", "Mobile_Application_Development", "Multimedia_Technology", 
-    "Network_Administration", "Robotics_and_Mechatronics", "Software_Engineering", "Telecommunications_Engineering", 
+    "Artificial_Intelligence", "Bioinformatics", "Blockchain_Technology", "Building_and_Construction_Technology",
+    "Cloud_Computing", "Computer_Animation", "Computer_Engineering", "Computer_Information_Systems_CIS",
+    "Computer_Science", "Cybersecurity_and_Cyber_Defense", "Data_Science_and_Analytics", "Database_Management_Systems",
+    "Digital_Forensics", "Educational_Technology", "Electrical_and_Electronics_Technology", "Game_Development",
+    "Geographic_Information_Systems_GIS", "Health_Information_Management", "Information_Communication_Technology_ICT",
+    "Information_Science", "Information_Technology_IT", "Instrumentation_and_Control_Systems_Technology",
+    "Internet_of_Things_IoT", "Management_Information_Systems_MIS", "Mobile_Application_Development", "Multimedia_Technology",
+    "Network_Administration", "Robotics_and_Mechatronics", "Software_Engineering", "Telecommunications_Engineering",
     "Virtual_and_Augmented_Reality_VR_AR", "Web_Design_and_Development"
   ],
   Engineering: [
-    "Aerospace_Engineering", "Agricultural_Engineering", "Automotive_Engineering", "Bioengineering", 
-    "Biomedical_Engineering", "Chemical_Engineering", "Civil_Engineering", "Computer_Engineering", 
-    "Electrical_Engineering", "Environmental_Engineering", "Industrial_Engineering", "Materials_Science_and_Engineering", 
-    "Mechanical_Engineering", "Mechatronics_Engineering", "Mining_Engineering", "Nuclear_Engineering", 
+    "Aerospace_Engineering", "Agricultural_Engineering", "Automotive_Engineering", "Bioengineering",
+    "Biomedical_Engineering", "Chemical_Engineering", "Civil_Engineering", "Computer_Engineering",
+    "Electrical_Engineering", "Environmental_Engineering", "Industrial_Engineering", "Materials_Science_and_Engineering",
+    "Mechanical_Engineering", "Mechatronics_Engineering", "Mining_Engineering", "Nuclear_Engineering",
     "Petroleum_Engineering", "Robotics_Engineering", "Software_Engineering", "Structural_Engineering", "Systems_Engineering"
   ],
   Education: [
-    "BEd_Science_Mathematics_and_Physics", "BEd_Science_Biology_and_Chemistry", "BEd_Arts_Geography_and_Mathematics", 
-    "BEd_Computer_Science", "MEd_Mathematics_Education", "MEd_Science_Education", "PGDE_Science_STEM", 
+    "BEd_Science_Mathematics_and_Physics", "BEd_Science_Biology_and_Chemistry", "BEd_Arts_Geography_and_Mathematics",
+    "BEd_Computer_Science", "MEd_Mathematics_Education", "MEd_Science_Education", "PGDE_Science_STEM",
     "BEd_Technology_Education", "Diploma_in_Teacher_Education_Science"
   ],
   Business: [
-    "Accounting", "Actuarial_Science", "Banking_and_Finance", "Business_Administration", "Business_Analytics", 
-    "Business_Communication", "Commerce_BCom", "Corporate_Governance", "E_Commerce", "Entrepreneurship_and_Innovation", 
-    "Financial_Engineering", "Hospitality_and_Tourism_Management", "Human_Resource_Management", "International_Business", 
-    "Logistics_and_Supply_Chain_Management", "Management_Information_Systems_MIS", "Marketing_and_Digital_Strategy", 
+    "Accounting", "Actuarial_Science", "Banking_and_Finance", "Business_Administration", "Business_Analytics",
+    "Business_Communication", "Commerce_BCom", "Corporate_Governance", "E_Commerce", "Entrepreneurship_and_Innovation",
+    "Financial_Engineering", "Hospitality_and_Tourism_Management", "Human_Resource_Management", "International_Business",
+    "Logistics_and_Supply_Chain_Management", "Management_Information_Systems_MIS", "Marketing_and_Digital_Strategy",
     "Operations_Management", "Project_Management", "Real_Estate_Management", "Strategic_Management"
   ],
   Medical_and_Health_Sciences: [
@@ -869,12 +919,12 @@ window.authedFetch = async function(...args) {
         try {
           const errorData = await response.json();
           detailMsg = extractErrorMessage(errorData);
-          isDepleted = detailMsg.includes("limit reached") || detailMsg.includes("depleted");
+          isDepleted = detailMsg.toLowerCase().includes("limit reached") || detailMsg.toLowerCase().includes("depleted");
         } catch(e) {}
 
         showEntitlementModal({
           featureName: "Requested Feature",
-          recommendedTier: "STANDARD",
+          recommendedTier: "WEEKLY_SCHOLAR",
           priceText: "800 KES/mo",
           isQuotaDepleted: isDepleted,
           detailMessage: detailMsg
@@ -889,7 +939,7 @@ window.authedFetch = async function(...args) {
       } catch(e) {}
       showEntitlementModal({
         featureName: "Requested Feature",
-        recommendedTier: "STANDARD",
+        recommendedTier: "WEEKLY_SCHOLAR",
         priceText: "800 KES/mo",
         isQuotaDepleted: true,
         detailMessage: detailMsg
@@ -902,7 +952,7 @@ window.authedFetch = async function(...args) {
       const isDepleted = error.status === 429 || error.message.includes("limit reached") || error.message.includes("depleted");
       showEntitlementModal({
         featureName: "Requested Feature",
-        recommendedTier: "STANDARD",
+        recommendedTier: "WEEKLY_SCHOLAR",
         priceText: "800 KES/mo",
         isQuotaDepleted: isDepleted,
         detailMessage: error.message
@@ -944,11 +994,11 @@ function showExtensionInstallModal() {
 
 // --- PAYMENTS MODAL MATCHING STK PUSH & STATUS POLLING ---
 window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, explicitName = null) {
-    const planInfo = PLANS_CATALOG[itemCode] || { 
-      amount: explicitAmount || 800, 
-      name: explicitName || itemCode 
+    const planInfo = PLANS_CATALOG[itemCode] || {
+      amount: explicitAmount || 800,
+      name: explicitName || itemCode
     };
-    
+
     const existing = document.getElementById('paymentModal');
     if (existing) existing.remove();
 
@@ -958,7 +1008,7 @@ window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, e
           <div id="paymentFormContainer">
             <h3 style="margin-top:0;font-size:1.25rem;">Secure M-Pesa Checkout</h3>
             <p style="color:#94a3b8;font-size:0.9rem;margin-bottom:1rem;">Item: <strong>${escHtml(planInfo.name)}</strong><br>Amount: <strong style="color:#38bdf8;">${planInfo.amount} KES</strong></p>
-            
+
             <label style="display:block;margin:1rem 0 0.5rem;font-size:0.85rem;">Safaricom Phone Number:</label>
             <input type="text" id="mpesaPhone" value="0703250550" placeholder="0712345678 or 254712345678" style="width:100%;padding:0.75rem;border-radius:6px;border:1px solid #475569;background:#0f172a;color:#fff;margin-bottom:0.75rem;box-sizing:border-box;"/>
             <div id="paymentError" style="background:rgba(239, 68, 68, 0.1);border:1px solid #ef4444;color:#fca5a5;padding:10px;border-radius:6px;font-size:0.82rem;margin-bottom:1rem;display:none;"></div>
@@ -987,7 +1037,7 @@ window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, e
       </div>
     `;
     document.body.insertAdjacentHTML('beforeend', modalHtml);
-    
+
     document.getElementById("confirmPayBtn").addEventListener("click", async () => {
       const phoneInput = document.getElementById("mpesaPhone").value.trim();
       const phone = cleanPhoneNumber(phoneInput);
@@ -1016,19 +1066,19 @@ window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, e
             ? { phone_number: phone, plan_name: "BOOK", purchase_type: "BOOK", book_id: itemCode }
             : { phone_number: phone, plan_name: itemCode })
         });
-        
+
         let data = res;
         if (res.json) data = await res.json();
 
         if (res.ok === false) {
           throw new Error(data.detail || data.message || "Payment initiation failed.");
         }
-        
+
         document.getElementById("paymentFormContainer").style.display = "none";
         document.getElementById("pollingUI").style.display = "block";
-        
+
         startModalPolling(data.transaction_id);
-        
+
       } catch (err) {
         if (errorEl) {
           errorEl.textContent = err.message || "Payment initiation failed. Please check your number.";
@@ -1042,7 +1092,7 @@ window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, e
 
 function startModalPolling(currentTxId) {
   let attempts = 0;
-  
+
   const pollInterval = setInterval(async () => {
     attempts++;
     if (attempts > 60) {
@@ -1050,16 +1100,16 @@ function startModalPolling(currentTxId) {
       showModalCompletion("FAILED", "Payment confirmation timed out. Contact support if charged.");
       return;
     }
-    
+
     try {
       const res = await authedFetch(`/payments/status/${currentTxId}`);
       let data = res;
-      if(res.json) data = await res.json();
-      
-      if (data.status === "COMPLETED") { 
+      if (res.json) data = await res.json();
+
+      if (data.status === "COMPLETED") {
         clearInterval(pollInterval);
         showModalCompletion("SUCCESS", "Payment Successful! Your account features have been updated.");
-      } 
+      }
       else if (data.status === "FAILED") {
         clearInterval(pollInterval);
         showModalCompletion("FAILED", "Payment was cancelled or rejected on M-Pesa.");
@@ -1083,27 +1133,27 @@ function showModalCompletion(status, message) {
   if (actionBtns) {
     actionBtns.style.display = "flex";
   }
-  
+
   if (status === "SUCCESS") {
     setTimeout(async () => {
       try {
         const authUser = await requireAuth();
         user = authUser;
-        if(document.getElementById("userPlanBadge")) document.getElementById("userPlanBadge").textContent = `Plan: ${user.plan}`;
-      } catch(e){}
+        if (document.getElementById("userPlanBadge")) document.getElementById("userPlanBadge").textContent = `Plan: ${normalizePlan(user.plan)}`;
+      } catch (e) {}
     }, 1000);
   }
 }
 
 // --- TAB & FEATURE ELIGIBILITY INTERCEPTOR ---
 function verifyTabEligibility(tabName) {
-  const currentPlan = (user?.plan || "FREE").toUpperCase();
+  const currentPlan = user?.plan || "FREE";
 
   if (tabName === "simulators") {
-    if (!["STANDARD", "PREMIUM"].includes(currentPlan)) {
+    if (!canAccessSimulators(currentPlan)) {
       showEntitlementModal({
         featureName: "Interactive Simulation Library",
-        recommendedTier: "STANDARD",
+        recommendedTier: "WEEKLY_SCHOLAR",
         priceText: "800 KES/mo",
         isQuotaDepleted: false
       });
@@ -1119,14 +1169,14 @@ async function loadReferralPanel() {
     const res = await authedFetch("/referrals/me");
     let data = res;
     if (res.json) data = await res.json();
-  
+
     document.getElementById("referralOptInState").style.display = "none";
     document.getElementById("referralDashboardState").style.display = "block";
-    
+
     document.getElementById("refCodeDisplay").textContent = data.referral_code;
     document.getElementById("refPendingAmount").textContent = `KES ${data.pending_balance.toFixed(2)}`;
     document.getElementById("refTotalAmount").textContent = `KES ${data.total_earned.toFixed(2)}`;
-    
+
     const copyCodeBtn = document.getElementById("copyRefBtn");
     copyCodeBtn.textContent = "Copy Code";
     copyCodeBtn.onclick = () => {
@@ -1164,7 +1214,7 @@ document.getElementById("referralOptInForm")?.addEventListener("submit", async (
   const mpesaNumber = document.getElementById("referralMpesa").value.trim();
   const acceptedTerms = document.getElementById("referralTerms").checked;
   const btn = e.target.querySelector("button[type='submit']");
-  
+
   btn.disabled = true;
   btn.textContent = "Activating...";
 
@@ -1175,7 +1225,7 @@ document.getElementById("referralOptInForm")?.addEventListener("submit", async (
       body: JSON.stringify({ mpesa_number: cleanPhoneNumber(mpesaNumber), accepted_terms: acceptedTerms })
     });
     alert("Partner Code Activated!");
-    loadReferralPanel(); 
+    loadReferralPanel();
   } catch (err) {
     alert(extractErrorMessage(err) || "Failed to activate referral account.");
   } finally {
@@ -1187,23 +1237,24 @@ document.getElementById("referralOptInForm")?.addEventListener("submit", async (
 // --- INIT ENGINE ---
 async function init() {
   user = await requireAuth();
-  
+
   initStoreFilters();
 
   // Warm the Store SWR cache immediately on login
   bookStoreEngine.loadCatalog(user?.id || user?.email, () => {}).catch(() => {});
 
-  if(document.getElementById("userName")) document.getElementById("userName").textContent = user.display_name || user.email;
-  if(document.getElementById("userPlanBadge")) document.getElementById("userPlanBadge").textContent = `Plan: ${user.plan || 'Free'}`;
-  
+  const normalizedPlan = normalizePlan(user.plan || 'FREE');
+  if (document.getElementById("userName")) document.getElementById("userName").textContent = user.display_name || user.email;
+  if (document.getElementById("userPlanBadge")) document.getElementById("userPlanBadge").textContent = `Plan: ${normalizedPlan}`;
+
   const tierDisplay = document.getElementById("currentTierDisplay");
   if (tierDisplay) {
-    tierDisplay.textContent = user.plan || 'Free Plan';
+    tierDisplay.textContent = normalizedPlan;
   }
 
   const extBtn = document.getElementById("installExtensionSidebarBtn");
   const extStatusText = document.getElementById("extStatusText");
-  
+
   const isInstalled = await checkExtensionInstalled();
   if (isInstalled) {
     if (extBtn) extBtn.classList.add("active-installed");
@@ -1215,7 +1266,7 @@ async function init() {
     }
   } else {
     if (extBtn) {
-      extBtn.onclick = (e) => {
+      extBtn.onclick = () => {
         showExtensionInstallModal();
       };
     }
@@ -1234,7 +1285,7 @@ async function init() {
       document.getElementById(`pane-${tabName}`)?.classList.add("active");
 
       if (tabName === "notes") loadVideos();
-      if (tabName === "referrals") loadReferralPanel(); 
+      if (tabName === "referrals") loadReferralPanel();
       if (tabName === "library") loadCustomerLibraryAndPurchases();
       if (tabName === "bookstore") loadBookStoreCatalog();
     });
@@ -1258,14 +1309,14 @@ async function init() {
         FACULTY_DATA[faculty].forEach(course => {
           const opt = document.createElement("option");
           opt.value = course;
-          
+
           if (COURSE_MODULES[course] && COURSE_MODULES[course].length > 0) {
               opt.textContent = course.replace(/_/g, " ");
           } else {
               opt.textContent = course.replace(/_/g, " ") + " (Coming Soon)";
-              opt.disabled = true; 
+              opt.disabled = true;
           }
-          
+
           courseDropdown.appendChild(opt);
         });
       }
@@ -1298,11 +1349,10 @@ async function init() {
 
       if (!faculty || !course || !moduleFile) return alert("Please make a complete selection.");
 
-      const currentPlan = (user?.plan || "FREE").toUpperCase();
-      if (!["STANDARD", "PREMIUM"].includes(currentPlan)) {
+      if (!canAccessSimulators(user?.plan)) {
         showEntitlementModal({
           featureName: "Pre-Compiled Academic Simulations",
-          recommendedTier: "STANDARD",
+          recommendedTier: "WEEKLY_SCHOLAR",
           priceText: "800 KES/mo",
           isQuotaDepleted: false
         });
@@ -1314,10 +1364,10 @@ async function init() {
       if (simWindow) {
         simWindow.document.write("<html><head><title>Loading NoteCast Simulation...</title></head><body style='background:#070a14;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;'><h2>⚡ Loading Interactive Module...</h2></body></html>");
       }
-      
-      authedFetch(`/videos/verify-entitlement?action=LAUNCH_STATIC_SIM`).then(res => {
+
+      authedFetch(`/videos/verify-entitlement?action=LAUNCH_STATIC_SIM`).then(() => {
         if (simWindow) simWindow.location.href = simPath;
-      }).catch(err => {
+      }).catch(() => {
         if (simWindow) simWindow.close();
       });
     });
@@ -1329,11 +1379,10 @@ async function init() {
       const topic = document.getElementById("simTopicInput").value.trim();
       if (!topic) return alert("Please enter a topic or unit name!");
 
-      const currentPlan = (user?.plan || "FREE").toUpperCase();
-      if (!["STANDARD", "PREMIUM"].includes(currentPlan)) {
+      if (!canAccessSimulators(user?.plan)) {
         showEntitlementModal({
           featureName: "Rich 3D & Isometric Custom AI Simulations",
-          recommendedTier: "STANDARD",
+          recommendedTier: "WEEKLY_SCHOLAR",
           priceText: "800 KES/mo",
           isQuotaDepleted: false
         });
@@ -1342,9 +1391,9 @@ async function init() {
 
       generateSimBtn.disabled = true;
       generateSimBtn.textContent = "Synthesizing 3D Diagram...";
-      
+
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 120000); 
+      const timeoutId = setTimeout(() => controller.abort(), 120000);
 
       try {
         const res = await authedFetch("/diagrams/generate-sim/", {
@@ -1352,10 +1401,10 @@ async function init() {
           body: JSON.stringify({ topic, style: "3D_DETAILED_ISOMETRIC" }),
           signal: controller.signal
         });
-        
+
         let schema = res;
-        if(res.json) schema = await res.json();
-        
+        if (res.json) schema = await res.json();
+
         clearTimeout(timeoutId);
 
         if (!schema || !schema.nodes) {
@@ -1398,8 +1447,8 @@ async function loadVideos() {
   try {
     const res = await authedFetch("/videos/");
     let videos = res;
-    if(res.json) videos = await res.json();
-    
+    if (res.json) videos = await res.json();
+
     const list = document.getElementById("videoList");
     if (!list) return;
 
@@ -1410,7 +1459,7 @@ async function loadVideos() {
     }
     const emptyState = document.getElementById("emptyState");
     if (emptyState) emptyState.style.display = "none";
-    
+
     list.innerHTML = videos.map(v => `
       <li>
         <a class="video-row" style="color: var(--text-main);" href="/video?id=${v.id}">

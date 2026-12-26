@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Iterable
 
 from fastapi import HTTPException, status
 from sqlalchemy import text
@@ -21,6 +20,8 @@ class PlanTier(str, Enum):
 
 TIER_ALIASES: dict[str, PlanTier] = {
     "FREE": PlanTier.FREE,
+    "ECONOMY": PlanTier.FREE,
+    "ECONOMY_NOTE": PlanTier.QUICK_PASS,
     "STARTUP": PlanTier.QUICK_PASS,
     "QUICK": PlanTier.QUICK_PASS,
     "QUICK_PASS": PlanTier.QUICK_PASS,
