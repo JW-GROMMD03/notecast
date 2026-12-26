@@ -1,28 +1,31 @@
 # backend/app/main.py
+import asyncio
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request, HTTPException
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse, FileResponse
 
 from .config import settings
 from .database import Base, engine
 
 # Bypass __init__.py and import directly from the router modules
+from .routers.admin import direct_router as admin_direct_router, router as admin_router
 from .routers.auth import router as auth_router
-from .routers.videos import router as videos_router
-from .routers.notes import router as notes_router
-from .routers.ws import router as ws_router
-from .routers.payments import router as payments_router
+from .routers.books import router as books_router
 from .routers.diagrams import router as diagrams_router
 from .routers.documents import router as documents_router
 from .routers.flashcards import router as flashcards_router
 from .routers.graph import router as graph_router
-from .routers.socratic import router as socratic_router
-from .routers.admin import router as admin_router, direct_router as admin_direct_router
-from .routers.books import router as books_router
+from .routers.notes import router as notes_router
+from .routers.payments import router as payments_router
 from .routers.referrals import router as referrals_router
+from .routers.socratic import router as socratic_router
+from .routers.videos import router as videos_router
+from .routers.ws import router as ws_router
 
 # Safely attempt to import the fallback router without crashing if it doesn't exist
 try:
@@ -46,13 +49,28 @@ MEDIA_DIR = Path(settings.storage_path).resolve()
 for directory in (WEB_DIR, ASSETS_DIR, SIMULATIONS_DIR, MEDIA_DIR):
     directory.mkdir(parents=True, exist_ok=True)
 
-# Generate all tables in SQLite / PostgreSQL
-Base.metadata.create_all(bind=engine)
+
+def _create_tables_sync() -> None:
+    Base.metadata.create_all(bind=engine)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    run_create_all = bool(getattr(settings, "run_db_create_all", False))
+    if run_create_all:
+        try:
+            await asyncio.wait_for(asyncio.to_thread(_create_tables_sync), timeout=15.0)
+            logger.info("Database metadata check/create_all completed.")
+        except Exception:
+            logger.exception("Database create_all timed out or failed during startup; continuing.")
+    yield
+
 
 app = FastAPI(
     title="NoteCast API",
     description="Turns a YouTube watch session and PDFs into verified study notes, interactive simulators, and Socratic voice coaching.",
     version="2.1.0",
+    lifespan=lifespan,
 )
 
 
@@ -97,6 +115,7 @@ def _serve_html(relative_path: str) -> FileResponse:
 
 # --- CLEAN URL HTML ROUTE HANDLERS ---
 @app.get("/")
+@app.head("/")
 def serve_index():
     return _serve_html("index.html")
 
