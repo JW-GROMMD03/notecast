@@ -160,8 +160,10 @@ function updateStoreCourses() {
   }
 }
 
-// --- PLANS CATALOG (Updated to Weekly 100 KES + Canonical Aliases) ---
+// --- PLANS CATALOG (Updated to Weekly 100 KES + Pay-Per-Sim 20/50 KES) ---
 const PLANS_CATALOG = {
+  "SIM_STATIC_20": { amount: 20, name: "Static Simulation Unlock (KES 20)" },
+  "SIM_AI_50": { amount: 50, name: "AI Simulation Generation (KES 50)" },
   "ECONOMY_NOTE": { amount: 50, name: "Economy Note Token (Pay-As-You-Go)" },
   "QUICK_PASS": { amount: 100, name: "Quick Pass (Weekly)" },
   "STARTUP": { amount: 100, name: "Startup Plan (Weekly)" },
@@ -380,6 +382,8 @@ window.afterPayment = async () => {
     await bookStoreEngine.invalidate();
     loadBookStoreCatalog();
     loadCustomerLibraryAndPurchases();
+  } else if (window._lastPayWasSim) {
+    window._lastPayWasSim = false;
   } else {
     location.reload();
   }
@@ -914,13 +918,27 @@ window.authedFetch = async function(...args) {
   try {
     const response = await originalAuthedFetch(...args);
     if (response && !response.ok && response.status === 402) {
+        let errorData = null;
         let detailMsg = "Payment required";
         let isDepleted = false;
         try {
-          const errorData = await response.json();
+          errorData = await response.json();
           detailMsg = extractErrorMessage(errorData);
           isDepleted = detailMsg.toLowerCase().includes("limit reached") || detailMsg.toLowerCase().includes("depleted");
         } catch(e) {}
+
+        const detailObj = errorData?.detail;
+        if (detailObj && typeof detailObj === "object" && detailObj.code === "SIM_PAY_PER_USE_REQUIRED") {
+          const kind = String(detailObj.sim_kind || "STATIC").toUpperCase();
+          const price = Number(detailObj.price_kes || (kind === "AI" ? 50 : 20));
+          const code = kind === "AI" ? "SIM_AI_50" : "SIM_STATIC_20";
+          const label = kind === "AI" ? "AI Simulation Unlock (KES 50)" : "Static Simulation Unlock (KES 20)";
+          window.openPaymentModal(code, `${price} KES`, price, label, {
+            sim_kind: kind,
+            resource_key: detailObj.resource_key || ""
+          });
+          throw new Error(detailMsg);
+        }
 
         showEntitlementModal({
           featureName: "Requested Feature",
@@ -993,11 +1011,13 @@ function showExtensionInstallModal() {
 }
 
 // --- PAYMENTS MODAL MATCHING STK PUSH & STATUS POLLING ---
-window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, explicitName = null) {
+window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, explicitName = null, extraMeta = null) {
     const planInfo = PLANS_CATALOG[itemCode] || {
       amount: explicitAmount || 800,
       name: explicitName || itemCode
     };
+    const displayAmount = explicitAmount ?? planInfo.amount;
+    const displayName = explicitName ?? planInfo.name;
 
     const existing = document.getElementById('paymentModal');
     if (existing) existing.remove();
@@ -1007,7 +1027,7 @@ window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, e
         <div style="background:var(--bg-card, #1e293b);padding:2rem;border-radius:12px;max-width:420px;width:100%;color:#fff;box-shadow:0 20px 25px -5px rgba(0,0,0,0.5);">
           <div id="paymentFormContainer">
             <h3 style="margin-top:0;font-size:1.25rem;">Secure M-Pesa Checkout</h3>
-            <p style="color:#94a3b8;font-size:0.9rem;margin-bottom:1rem;">Item: <strong>${escHtml(planInfo.name)}</strong><br>Amount: <strong style="color:#38bdf8;">${planInfo.amount} KES</strong></p>
+            <p style="color:#94a3b8;font-size:0.9rem;margin-bottom:1rem;">Item: <strong>${escHtml(displayName)}</strong><br>Amount: <strong style="color:#38bdf8;">${displayAmount} KES</strong></p>
 
             <label style="display:block;margin:1rem 0 0.5rem;font-size:0.85rem;">Safaricom Phone Number:</label>
             <input type="text" id="mpesaPhone" value="0703250550" placeholder="0712345678 or 254712345678" style="width:100%;padding:0.75rem;border-radius:6px;border:1px solid #475569;background:#0f172a;color:#fff;margin-bottom:0.75rem;box-sizing:border-box;"/>
@@ -1057,14 +1077,30 @@ window.openPaymentModal = function(itemCode, priceText, explicitAmount = null, e
       payBtn.textContent = "Processing...";
 
       try {
-        const isBook = !PLANS_CATALOG[itemCode] && !!explicitName;
+        const isSim = itemCode === "SIM_STATIC_20" || itemCode === "SIM_AI_50";
+        const isBook = !PLANS_CATALOG[itemCode] && !!explicitName && !isSim;
         window._lastPayWasBook = isBook;
+        window._lastPayWasSim = isSim;
+
+        let payload;
+        if (isBook) {
+          payload = { phone_number: phone, plan_name: "BOOK", purchase_type: "BOOK", book_id: itemCode };
+        } else if (isSim) {
+          payload = {
+            phone_number: phone,
+            plan_name: itemCode,
+            purchase_type: "SIM",
+            sim_kind: extraMeta?.sim_kind || (itemCode === "SIM_AI_50" ? "AI" : "STATIC"),
+            resource_key: extraMeta?.resource_key || ""
+          };
+        } else {
+          payload = { phone_number: phone, plan_name: itemCode };
+        }
+
         const res = await authedFetch("/payments/stk-push", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(isBook
-            ? { phone_number: phone, plan_name: "BOOK", purchase_type: "BOOK", book_id: itemCode }
-            : { phone_number: phone, plan_name: itemCode })
+          body: JSON.stringify(payload)
         });
 
         let data = res;
@@ -1146,20 +1182,9 @@ function showModalCompletion(status, message) {
 }
 
 // --- TAB & FEATURE ELIGIBILITY INTERCEPTOR ---
+// Free-tier users can now open & browse the Simulators tab.
+// Payment (KES 20 static / KES 50 AI) is enforced on launch/generation.
 function verifyTabEligibility(tabName) {
-  const currentPlan = user?.plan || "FREE";
-
-  if (tabName === "simulators") {
-    if (!canAccessSimulators(currentPlan)) {
-      showEntitlementModal({
-        featureName: "Interactive Simulation Library",
-        recommendedTier: "WEEKLY_SCHOLAR",
-        priceText: "800 KES/mo",
-        isQuotaDepleted: false
-      });
-      return false;
-    }
-  }
   return true;
 }
 
@@ -1199,7 +1224,7 @@ async function loadReferralPanel() {
         const referralLink = `${window.location.origin}/signup?ref=${data.referral_code}`;
         navigator.clipboard.writeText(referralLink);
         copyLinkBtn.textContent = "Link Copied!";
-        setTimeout(() => copyLinkBtn.textContent = "Copy Link", 2000);
+        setTimeout(() => copyLinkBtn.textContent = "Link Copied!", 2000);
       };
     }
 
@@ -1342,20 +1367,36 @@ async function init() {
       launchBtn.disabled = !e.target.value;
     });
 
-    launchBtn.addEventListener("click", () => {
+    launchBtn.addEventListener("click", async () => {
       const faculty = facultySelect.value;
       const course = courseDropdown.value;
       const moduleFile = moduleDropdown.value;
 
       if (!faculty || !course || !moduleFile) return alert("Please make a complete selection.");
 
-      if (!canAccessSimulators(user?.plan)) {
-        showEntitlementModal({
-          featureName: "Pre-Compiled Academic Simulations",
-          recommendedTier: "WEEKLY_SCHOLAR",
-          priceText: "800 KES/mo",
-          isQuotaDepleted: false
-        });
+      const resourceKey = `static:${faculty}/${course}/${moduleFile}`.toLowerCase();
+      let allowed = canAccessSimulators(user?.plan);
+
+      if (!allowed) {
+        try {
+          const accessRes = await authedFetch(
+            `/diagrams/sim-access/?sim_kind=STATIC&resource_key=${encodeURIComponent(resourceKey)}`
+          );
+          const accessData = accessRes.json ? await accessRes.json() : accessRes;
+          allowed = Boolean(accessData?.allowed);
+        } catch (err) {
+          allowed = false;
+        }
+      }
+
+      if (!allowed) {
+        window.openPaymentModal(
+          "SIM_STATIC_20",
+          "20 KES",
+          20,
+          `${course.replace(/_/g, " ")} — ${moduleFile.replace(".html", "")}`,
+          { sim_kind: "STATIC", resource_key: resourceKey }
+        );
         return;
       }
 
@@ -1379,13 +1420,29 @@ async function init() {
       const topic = document.getElementById("simTopicInput").value.trim();
       if (!topic) return alert("Please enter a topic or unit name!");
 
-      if (!canAccessSimulators(user?.plan)) {
-        showEntitlementModal({
-          featureName: "Rich 3D & Isometric Custom AI Simulations",
-          recommendedTier: "WEEKLY_SCHOLAR",
-          priceText: "800 KES/mo",
-          isQuotaDepleted: false
-        });
+      const resourceKey = `ai:${topic.toLowerCase().slice(0, 120)}`;
+      let allowed = canAccessSimulators(user?.plan);
+
+      if (!allowed) {
+        try {
+          const accessRes = await authedFetch(
+            `/diagrams/sim-access/?sim_kind=AI&resource_key=${encodeURIComponent(resourceKey)}`
+          );
+          const accessData = accessRes.json ? await accessRes.json() : accessRes;
+          allowed = Boolean(accessData?.allowed);
+        } catch (err) {
+          allowed = false;
+        }
+      }
+
+      if (!allowed) {
+        window.openPaymentModal(
+          "SIM_AI_50",
+          "50 KES",
+          50,
+          `AI Simulation: ${topic}`,
+          { sim_kind: "AI", resource_key: resourceKey }
+        );
         return;
       }
 

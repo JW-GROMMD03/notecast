@@ -1,8 +1,7 @@
 import logging
-import json
 import re
 import asyncio
-from typing import List, Optional
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session as DbSession
@@ -10,29 +9,77 @@ from pydantic import BaseModel, Field
 from .. import models, schemas, auth
 from ..database import get_db
 from ..services import providers
+from ..services.entitlements import (
+    SIM_PRICES_KES,
+    check_entitlement_readonly,
+    enforce_and_consume_quota,
+    resolve_active_tier,
+)
 
 router = APIRouter(prefix="/diagrams", tags=["diagrams"])
 logger = logging.getLogger("notecast_diagrams")
 
+
 class GenerateSimIn(BaseModel):
     topic: str = Field(..., description="The subject to generate a visual simulation for")
+    style: str | None = Field(default="3D_DETAILED_ISOMETRIC")
+
+
+@router.get("/sim-access/")
+def check_sim_access(
+    sim_kind: str = "STATIC",
+    resource_key: str = "",
+    user: models.User = Depends(auth.get_current_user),
+    db: DbSession = Depends(get_db),
+):
+    kind = sim_kind.strip().upper()
+    if kind not in ("STATIC", "AI"):
+        raise HTTPException(status_code=400, detail="Invalid sim_kind")
+    tier = resolve_active_tier(db, user.id, getattr(user, "plan", None))
+    action = "GENERATE_AI_SIM" if kind == "AI" else "LAUNCH_STATIC_SIM"
+    return check_entitlement_readonly(
+        db,
+        user_id=user.id,
+        action=action,
+        tier=tier,
+        resource_id=resource_key.strip().lower() or None,
+        sim_kind=kind,
+    )
+
 
 @router.post("/generate-sim/")
 async def generate_simulation_schema(
     body: GenerateSimIn,
-    user: models.User = Depends(auth.get_current_user)
+    user: models.User = Depends(auth.get_current_user),
+    db: DbSession = Depends(get_db),
 ):
     """
-    Generates a minimalist, geometric simulation to heavily reduce API tokens,
-    with an extended 90-second timeout to accommodate slow model fallback chains.
+    Allows free-tier users to browse simulators, but requires KES 50 (or eligible pass)
+    before generating a custom AI simulation.
     """
-    safe_topic = body.topic.title().replace('"', '').replace("'", "")
-    
-    # Ultra-minimal fallback payload utilizing basic geometric shapes
+    resource_key = f"ai:{body.topic.strip().lower()[:120]}"
+    tier = resolve_active_tier(db, user.id, getattr(user, "plan", None))
+    enforce_and_consume_quota(
+        db,
+        user_id=user.id,
+        action="GENERATE_AI_SIM",
+        tier=tier,
+        units=1,
+        resource_id=resource_key,
+        sim_kind="AI",
+    )
+
+    safe_topic = body.topic.title().replace('"', "").replace("'", "")
+
     fallback_payload = {
         "title": f"{safe_topic} — Minimal Visualizer",
         "description": f"Geometric state representation for {safe_topic}.",
-        "detailed_lecture": f"<strong>System Mechanics: {safe_topic}</strong><br><br>This system operates through simple sequential state changes. Trigger the execution step below to observe flow logic.",
+        "detailed_lecture": (
+            f"<strong>System Mechanics: {safe_topic}</strong><br><br>"
+            "This system operates through simple sequential state changes. "
+            "Trigger the execution step below to observe flow logic."
+        ),
+        "price_kes": SIM_PRICES_KES["AI"],
         "html_code": f"""<!DOCTYPE html>
 <html lang='en'>
 <head>
@@ -63,10 +110,9 @@ async def generate_simulation_schema(
     }}
   </script>
 </body>
-</html>"""
+</html>""",
     }
 
-    # Highly restrictive prompt commanding extreme brevity and basic shapes
     system_prompt = (
         "You are a minimalist computer science educator. Create a highly concise, interactive HTML/JS simulation for the requested topic.\n\n"
         "CRITICAL INSTRUCTIONS TO MINIMIZE TOKENS:\n"
@@ -104,36 +150,34 @@ async def generate_simulation_schema(
     )
 
     try:
-        logger.info(f"Initiating token-optimized minimal simulation for: {body.topic}")
         fallback_order = "gemini,openrouter,deepseek,groq"
         user_prompt = f"Generate a minimal geometric HTML/JS simulation for: {body.topic}"
 
-        # Increased timeout to 90 seconds to allow deep model generation.
-        # Max tokens clamped to 2000 to force the AI to respect brevity.
         loop = asyncio.get_running_loop()
         result = await asyncio.wait_for(
             loop.run_in_executor(
-                None, 
-                lambda: providers.call_with_fallback(fallback_order, "chat_text", system_prompt, user_prompt, max_tokens=2000)
+                None,
+                lambda: providers.call_with_fallback(
+                    fallback_order, "chat_text", system_prompt, user_prompt, max_tokens=2000
+                ),
             ),
-            timeout=90.0
+            timeout=90.0,
         )
-        
+
         raw_text = result.get("text", "")
         if not raw_text.strip():
             return JSONResponse(content=fallback_payload)
 
-        title_match = re.search(r'###\s*(?:TITLE)\s*\n(.*?)(?=\n###|\Z)', raw_text, re.DOTALL | re.IGNORECASE)
-        desc_match = re.search(r'###\s*(?:DESCRIPTION)\s*\n(.*?)(?=\n###|\Z)', raw_text, re.DOTALL | re.IGNORECASE)
-        lecture_match = re.search(r'###\s*(?:LECTURE)\s*\n(.*?)(?=\n###|\Z)', raw_text, re.DOTALL | re.IGNORECASE)
-        
-        html_match = re.search(r'```(?:html)?\s*(.*?)\s*```', raw_text, re.DOTALL | re.IGNORECASE)
-        mermaid_match = re.search(r'```(?:mermaid|diagram)?\s*(.*?)\s*```', raw_text, re.DOTALL | re.IGNORECASE)
+        title_match = re.search(r"###\s*(?:TITLE)\s*\n(.*?)(?=\n###|\Z)", raw_text, re.DOTALL | re.IGNORECASE)
+        desc_match = re.search(r"###\s*(?:DESCRIPTION)\s*\n(.*?)(?=\n###|\Z)", raw_text, re.DOTALL | re.IGNORECASE)
+        lecture_match = re.search(r"###\s*(?:LECTURE)\s*\n(.*?)(?=\n###|\Z)", raw_text, re.DOTALL | re.IGNORECASE)
+        html_match = re.search(r"```(?:html)?\s*(.*?)\s*```", raw_text, re.DOTALL | re.IGNORECASE)
+        mermaid_match = re.search(r"```(?:mermaid|diagram)?\s*(.*?)\s*```", raw_text, re.DOTALL | re.IGNORECASE)
 
         extracted_title = title_match.group(1).strip() if title_match else f"{safe_topic} Simulation"
         extracted_desc = desc_match.group(1).strip() if desc_match else f"Minimal interactive model for {safe_topic}."
         extracted_lecture = lecture_match.group(1).strip() if lecture_match else fallback_payload["detailed_lecture"]
-        
+
         if html_match:
             extracted_html = html_match.group(1).strip()
         elif mermaid_match:
@@ -160,43 +204,77 @@ async def generate_simulation_schema(
         else:
             extracted_html = fallback_payload["html_code"]
 
-        return JSONResponse(content={
-            "topic": body.topic,
-            "title": extracted_title.replace('"', ''),
-            "description": extracted_desc.replace('"', ''),
-            "detailed_lecture": extracted_lecture,
-            "html_code": extracted_html
-        })
+        return JSONResponse(
+            content={
+                "topic": body.topic,
+                "title": extracted_title.replace('"', ""),
+                "description": extracted_desc.replace('"', ""),
+                "detailed_lecture": extracted_lecture,
+                "html_code": extracted_html,
+            }
+        )
 
     except asyncio.TimeoutError:
-        logger.warning(f"Simulation generation timed out (>90s). Serving instant fallback.")
+        logger.warning("Simulation generation timed out (>90s). Serving instant fallback.")
         return JSONResponse(content=fallback_payload)
     except Exception as e:
         logger.warning(f"Simulation generation caught exception ({e}). Serving robust canvas.")
         return JSONResponse(content=fallback_payload)
 
+
 @router.post("/", response_model=schemas.InteractiveDiagramOut, status_code=status.HTTP_201_CREATED)
-def create_diagram(body: schemas.InteractiveDiagramCreateIn, db: DbSession = Depends(get_db), user: models.User = Depends(auth.get_current_user)):
-    new_diag = models.InteractiveDiagram(user_id=user.id, title=body.title, sim_type=body.sim_type, canvas_state={"nodes": [], "edges": []})
+def create_diagram(
+    body: schemas.InteractiveDiagramCreateIn,
+    db: DbSession = Depends(get_db),
+    user: models.User = Depends(auth.get_current_user),
+):
+    new_diag = models.InteractiveDiagram(
+        user_id=user.id,
+        title=body.title,
+        sim_type=body.sim_type,
+        canvas_state={"nodes": [], "edges": []},
+    )
     db.add(new_diag)
     db.commit()
     db.refresh(new_diag)
     return new_diag
 
+
 @router.get("/", response_model=List[schemas.InteractiveDiagramOut])
 def list_diagrams(db: DbSession = Depends(get_db), user: models.User = Depends(auth.get_current_user)):
     return db.query(models.InteractiveDiagram).filter(models.InteractiveDiagram.user_id == user.id).all()
 
+
 @router.get("/{diagram_id}/", response_model=schemas.InteractiveDiagramOut)
-def get_diagram(diagram_id: str, db: DbSession = Depends(get_db), user: models.User = Depends(auth.get_current_user)):
-    diag = db.query(models.InteractiveDiagram).filter(models.InteractiveDiagram.id == diagram_id, models.InteractiveDiagram.user_id == user.id).first()
-    if not diag: raise HTTPException(status_code=404, detail="Session not found.")
+def get_diagram(
+    diagram_id: str,
+    db: DbSession = Depends(get_db),
+    user: models.User = Depends(auth.get_current_user),
+):
+    diag = (
+        db.query(models.InteractiveDiagram)
+        .filter(models.InteractiveDiagram.id == diagram_id, models.InteractiveDiagram.user_id == user.id)
+        .first()
+    )
+    if not diag:
+        raise HTTPException(status_code=404, detail="Session not found.")
     return diag
 
+
 @router.put("/{diagram_id}/", response_model=schemas.InteractiveDiagramOut)
-def update_diagram_state(diagram_id: str, body: schemas.InteractiveDiagramUpdateIn, db: DbSession = Depends(get_db), user: models.User = Depends(auth.get_current_user)):
-    diag = db.query(models.InteractiveDiagram).filter(models.InteractiveDiagram.id == diagram_id, models.InteractiveDiagram.user_id == user.id).first()
-    if not diag: raise HTTPException(status_code=404, detail="Session not found.")
+def update_diagram_state(
+    diagram_id: str,
+    body: schemas.InteractiveDiagramUpdateIn,
+    db: DbSession = Depends(get_db),
+    user: models.User = Depends(auth.get_current_user),
+):
+    diag = (
+        db.query(models.InteractiveDiagram)
+        .filter(models.InteractiveDiagram.id == diagram_id, models.InteractiveDiagram.user_id == user.id)
+        .first()
+    )
+    if not diag:
+        raise HTTPException(status_code=404, detail="Session not found.")
     diag.canvas_state = body.canvas_state
     db.commit()
     db.refresh(diag)
